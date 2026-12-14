@@ -1,7 +1,7 @@
 /*
  * Lampa plugin: перехід на https://zorya-tv.pages.dev/ (завантажувач)
  *
- * Сам код плагіна лежить на сайті: https://zorya-tv.pages.dev/redirect-core.js
+ * Сам код плагіна лежить на GitHub Pages: https://fikus-sup4ik.github.io/zorya-tv/redirect-core.js
  * і завантажується щоразу свіжим, тож оновлення доходять до всіх одразу,
  * без очікування кешу jsDelivr.
  *
@@ -13,7 +13,7 @@
     if (window.__zorya_redirect_loader) return;
     window.__zorya_redirect_loader = true;
 
-    var CORE = 'https://zorya-tv.pages.dev/redirect-core.js';
+    var CORE = 'https://fikus-sup4ik.github.io/zorya-tv/redirect-core.js';
     var OLD_ZORYA_HOSTS = { 'fikus-sup4ik.github.io': 1 };
 
     var host = '';
