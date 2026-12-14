@@ -1,42 +1,68 @@
 /*
- * Lampa plugin: автоматичний перехід на нову адресу
+ * Lampa plugin: автоматичний перехід на нову адресу + перенесення акаунта CUB
  * Нова адреса: https://zorya-tv.pages.dev/
  *
- * Написано на чистому ES5 (без =>, let/const, шаблонних рядків),
- * щоб працювало у старих браузерах LG webOS 3.x+, Samsung Tizen 2.4+,
- * Android WebView, MSX, браузерах ПК.
+ * Акаунт передається в частині адреси після # (вона НЕ надсилається на сервер),
+ * нова сторінка одразу записує його собі і стирає # з адреси.
+ *
+ * Чистий ES5 (без =>, let/const, шаблонних рядків) — для LG webOS 3.x+,
+ * Samsung Tizen 2.4+, Android WebView, MSX, браузерів ПК.
  */
 (function () {
     'use strict';
 
     var TARGET = 'https://zorya-tv.pages.dev/';
     var TARGET_HOST = 'zorya-tv.pages.dev';
-    var FALLBACK_DELAY = 6000; // якщо за 6 с не пішли зі сторінки — показуємо меню
+    var FALLBACK_DELAY = 4000; // якщо за 4 с ми досі тут — показуємо меню
 
     if (window.__zorya_redirect) return;
     window.__zorya_redirect = true;
 
-    // ---------- Захист від петлі: на новій адресі нічого не робимо ----------
+    // ---------- На новій адресі нічого не робимо (немає петлі) ----------
     var currentHost = '';
     try { currentHost = String(window.location.hostname || '').toLowerCase(); } catch (e) {}
     if (currentHost === TARGET_HOST) return;
 
-    // ---------- Визначення платформи ----------
+    // ---------- Платформа ----------
     var ua = '';
     try { ua = String(navigator.userAgent || ''); } catch (e) {}
-
     var isWebOS = !!(window.PalmSystem || window.webOS || /web0s|webos|netcast/i.test(ua));
     var isTizen = !!(window.tizen || /tizen/i.test(ua));
+    var isAndroidApp = typeof window.AndroidJS !== 'undefined';
 
-    var leaving = false;
-    function markLeaving() { leaving = true; }
-    try {
-        window.addEventListener('beforeunload', markLeaving, false);
-        window.addEventListener('pagehide', markLeaving, false);
-        window.addEventListener('unload', markLeaving, false);
-    } catch (e) {}
+    // ---------- Акаунт: збираємо з localStorage ----------
+    function lsGet(name) {
+        try { return window.localStorage.getItem(name); } catch (e) { return null; }
+    }
 
-    // ---------- Екран "Переходимо..." (чистий DOM, без залежності від Lampa) ----------
+    function b64url(str) {
+        var b = window.btoa(unescape(encodeURIComponent(str)));
+        return b.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    function buildUrl() {
+        try {
+            var acc = lsGet('account');
+            if (!acc) return TARGET;
+            var parsed = JSON.parse(acc);
+            if (!parsed || !parsed.token) return TARGET;
+
+            var data = { v: 1, a: acc };
+            var email = lsGet('account_email');
+            var user = lsGet('account_user');
+            if (email) data.e = email;
+            if (user) data.u = user;
+
+            return TARGET + '#zorya_move=' + b64url(JSON.stringify(data));
+        } catch (e) {
+            return TARGET;
+        }
+    }
+
+    var URL_TO = buildUrl();
+    var hasAccount = URL_TO !== TARGET;
+
+    // ---------- Екран "Переходимо..." ----------
     var overlay = null;
 
     function onBodyReady(fn) {
@@ -72,26 +98,23 @@
             '<div style="font-size:1.3em;opacity:0.7">' + sub + '</div>';
     }
 
-    // ---------- Перехід ----------
+    // ---------- Перехід (один раз; повтор — тільки за кнопкою) ----------
     function go() {
-        if (leaving) return;
         try {
-            window.location.replace(TARGET);
+            window.location.replace(URL_TO);
         } catch (e) {
-            try { window.location.href = TARGET; } catch (e2) {}
+            try { window.location.href = URL_TO; } catch (e2) {}
         }
-        // Деякі старі WebView ігнорують replace — пробуємо href, якщо досі тут
-        setTimeout(function () {
-            if (leaving) return;
-            try { window.location.href = TARGET; } catch (e) {}
-        }, 1500);
     }
 
-    // ---------- Відкрити у вбудованому браузері ТВ (запасний варіант) ----------
+    // ---------- Відкрити у браузері пристрою (запасний варіант) ----------
     function openInBrowser() {
-        // LG webOS
+        if (isAndroidApp && window.AndroidJS.openBrowser) {
+            try { window.AndroidJS.openBrowser(URL_TO); return true; } catch (e) {}
+        }
+
         if (isWebOS) {
-            var params = { id: 'com.webos.app.browser', params: { target: TARGET } };
+            var params = { id: 'com.webos.app.browser', params: { target: URL_TO } };
             try {
                 if (window.webOS && window.webOS.service && window.webOS.service.request) {
                     window.webOS.service.request('luna://com.webos.applicationManager', {
@@ -110,19 +133,17 @@
             } catch (e) {}
         }
 
-        // Samsung Tizen
         if (isTizen && window.tizen && window.tizen.application && window.tizen.ApplicationControl) {
             try {
                 var ac = new window.tizen.ApplicationControl(
-                    'http://tizen.org/appcontrol/operation/view', TARGET, null, null, null
+                    'http://tizen.org/appcontrol/operation/view', URL_TO, null, null, null
                 );
                 window.tizen.application.launchAppControl(ac, null, function () {}, function () {});
                 return true;
             } catch (e) {}
         }
 
-        // Android / ПК / інше
-        try { window.open(TARGET, '_blank'); return true; } catch (e) {}
+        try { window.open(URL_TO, '_blank'); return true; } catch (e) {}
         return false;
     }
 
@@ -144,13 +165,11 @@
     }
 
     function showFallbackMenu() {
-        if (leaving) return;
-
         var L = window.Lampa;
         if (window.appready && L && L.Select && L.Select.show) {
             hideOverlay();
             var items = [{ title: 'Перейти на нову адресу', action: 'go' }];
-            if (isWebOS || isTizen) items.push({ title: 'Відкрити у браузері телевізора', action: 'browser' });
+            if (isWebOS || isTizen || isAndroidApp) items.push({ title: 'Відкрити у браузері пристрою', action: 'browser' });
             items.push({ title: 'Залишитись тут', action: 'stay' });
 
             L.Select.show({
@@ -171,13 +190,13 @@
                 }
             });
         } else {
-            showOverlay(overlayText('Автоматичний перехід не вдався.<br>Натисніть OK, щоб спробувати ще раз, або «Назад», щоб закрити.'));
+            showOverlay(overlayText('Автоматичний перехід не вдався.<br>OK — спробувати ще раз, «Назад» — закрити.'));
             document.addEventListener('keydown', overlayKeys, true);
         }
     }
 
     // ---------- Старт ----------
-    showOverlay(overlayText('Переходимо автоматично…'));
+    showOverlay(overlayText(hasAccount ? 'Переходимо разом з вашим акаунтом…' : 'Переходимо автоматично…'));
     go();
     setTimeout(showFallbackMenu, FALLBACK_DELAY);
 })();
