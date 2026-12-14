@@ -23,6 +23,14 @@
     try { currentHost = String(window.location.hostname || '').toLowerCase(); } catch (e) {}
     if (currentHost === TARGET_HOST) return;
 
+    // ---------- Уже нова збірка Зоря ТВ (ПК-застосунок, APK, веб) — нікуди не переходимо ----------
+    // Плагін може потрапити сюди через синхронізацію плагінів акаунта CUB.
+    // Виняток — стара веб-адреса на GitHub Pages, з якої саме і треба перейти.
+    var OLD_ZORYA_HOSTS = { 'fikus-sup4ik.github.io': 1 };
+    // window.zorya_tv ставить index.html нового сайту; __TAURI__ — ПК-застосунок
+    var isZoryaBuild = !!(window.zorya_tv || window.__TAURI_INTERNALS__ || window.__TAURI__);
+    if (isZoryaBuild && !OLD_ZORYA_HOSTS[currentHost]) return;
+
     // ---------- Платформа ----------
     var ua = '';
     try { ua = String(navigator.userAgent || ''); } catch (e) {}
@@ -95,8 +103,20 @@
         return '<div style="font-size:2.6em;font-weight:bold;margin-bottom:0.6em">Lampa переїхала</div>' +
             '<div style="font-size:1.6em;opacity:0.85;margin-bottom:0.8em">Нова адреса:</div>' +
             '<div style="font-size:2em;color:#ffc94a;margin-bottom:1.2em">' + TARGET + '</div>' +
-            '<div style="font-size:1.3em;opacity:0.7">' + sub + '</div>';
+            '<div style="font-size:1.3em;opacity:0.7;margin-bottom:1.5em">' + sub + '</div>' +
+            '<div style="font-size:1.1em;opacity:0.5">«Назад» / Esc — закрити</div>' +
+            '<div style="font-size:0.9em;opacity:0.35;margin-top:0.6em">Зараз: ' + currentHref() + '</div>';
     }
+
+    function currentHref() {
+        try {
+            return String(window.location.href || '').split('#')[0]
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        } catch (e) { return ''; }
+    }
+
+    // «Назад» / Esc закриває екран будь-коли, OK — повторює перехід
+    var closed = false;
 
     // ---------- Перехід (один раз; повтор — тільки за кнопкою) ----------
     function go() {
@@ -159,12 +179,14 @@
             go();
         } else if (BACK_KEYS[code]) {
             e.preventDefault();
+            if (e.stopPropagation) e.stopPropagation();
+            closed = true;
             hideOverlay();
-            document.removeEventListener('keydown', overlayKeys, true);
         }
     }
 
     function showFallbackMenu() {
+        if (closed) return;
         var L = window.Lampa;
         if (window.appready && L && L.Select && L.Select.show) {
             hideOverlay();
@@ -190,12 +212,21 @@
                 }
             });
         } else {
-            showOverlay(overlayText('Автоматичний перехід не вдався.<br>OK — спробувати ще раз, «Назад» — закрити.'));
-            document.addEventListener('keydown', overlayKeys, true);
+            showOverlay(overlayText('Автоматичний перехід не вдався.<br>OK — спробувати ще раз.'));
         }
     }
 
     // ---------- Старт ----------
+    document.addEventListener('keydown', overlayKeys, true);
+    onBodyReady(function () {
+        // клік мишею / дотик по екрану теж закриває
+        document.body.addEventListener('click', function (e) {
+            if (overlay && e.target && (e.target === overlay || overlay.contains(e.target))) {
+                closed = true;
+                hideOverlay();
+            }
+        }, true);
+    });
     showOverlay(overlayText(hasAccount ? 'Переходимо разом з вашим акаунтом…' : 'Переходимо автоматично…'));
     go();
     setTimeout(showFallbackMenu, FALLBACK_DELAY);
